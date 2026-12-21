@@ -67,25 +67,35 @@ jobs:
           DTSI_FILE=$(find build_dir/target-arm_cortex-a7+neon-vfpv4_musl_eabi/linux-ipq40xx_generic/linux-* -name "qcom-ipq4019.dtsi" | head -n 1)
           echo "Found DTSI: $DTSI_FILE"
           python3 -c '
-          import sys
+          import re, sys
           path = sys.argv[1]
           with open(path, "r") as f:
               content = f.read()
-          if "896000000" not in content:
-              target = "opp-716800000 {"
-              patch = """opp-896000000 {
-          \t\t\topp-hz = /bits/ 64 <896000000>;
-          \t\t\tclock-latency-ns = <256000>;
-          \t\t};
 
-          \t\t""" + target
-              assert target in content, "opp-716800000 block not found!"
-              content = content.replace(target, patch, 1)
-              with open(path, "w") as f:
-                  f.write(content)
-              print("Successfully injected 896MHz OPP into DTSI!")
-          else:
+          if "896000000" in content:
               print("896MHz OPP already exists.")
+              sys.exit(0)
+
+          # 兼容 716800000 或 716000000 写法，提取最后一个 OPP 节点并追加 896MHz
+          pattern = re.compile(r"([ \t]*[a-zA-Z0-9_-]+\s*\{[^{}]*?opp-hz\s*=\s*/bits/\s*64\s*<716[08]0000>;[^{}]*?\};)", re.S)
+          match = pattern.search(content)
+
+          if not match:
+              print("=== DEBUG: Printing OPP section in DTSI ===")
+              for line in content.splitlines():
+                  if "opp" in line.lower() or "cpu0" in line.lower() or "716" in line:
+                      print(line)
+              sys.exit(1)
+
+          block_716 = match.group(1)
+          block_896 = re.sub(r"716[08]0000", "896000000", block_716)
+
+          content = content.replace(block_716, block_716 + "\n\n" + block_896, 1)
+          with open(path, "w") as f:
+              f.write(content)
+
+          print("Successfully injected 896MHz OPP block:")
+          print(block_896)
           ' "$DTSI_FILE"
 
       - name: Compile firmware
