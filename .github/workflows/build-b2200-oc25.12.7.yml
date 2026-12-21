@@ -1,0 +1,116 @@
+name: Build GL-B2200 OpenWrt 25.12.7 (896MHz OC)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler flex gawk gcc-multilib g++-multilib gettext \
+            genisoimage git gperf haveged help2man intltool libc6-dev-i386 libelf-dev libfuse-dev libglib2.0-dev \
+            libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses5-dev libncursesw5-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool llvm lrzsz msmtp ninja-build p7zip p7zip-full patch pkgconf \
+            python3 python3-pyelftools python3-setuptools qemu-utils rsync scons squashfs-tools subversion \
+            swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev
+
+      - name: Clone OpenWrt v25.12.7 source
+        run: |
+          HOST="github.com"
+          ORG="openwrt"
+          REPO="openwrt.git"
+          git clone --depth 1 --branch v25.12.7 "https://${HOST}/${ORG}/${REPO}" openwrt
+
+      - name: Update and install feeds
+        working-directory: openwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure GL-B2200 target & packages
+        working-directory: openwrt
+        run: |
+          cat << 'EOF' > .config
+          CONFIG_TARGET_ipq40xx=y
+          CONFIG_TARGET_ipq40xx_generic=y
+          CONFIG_TARGET_ipq40xx_generic_DEVICE_glinet_gl-b2200=y
+          CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+          CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
+          CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y
+          CONFIG_PACKAGE_htop=y
+          CONFIG_PACKAGE_curl=y
+          CONFIG_PACKAGE_ca-bundle=y
+          EOF
+          make defconfig
+
+      - name: Download sources & prepare kernel tree
+        working-directory: openwrt
+        run: |
+          make download -j$(nproc)
+          make target/linux/prepare V=s
+
+      - name: Patch IPQ4019 DTS for 896MHz Overclock
+        working-directory: openwrt
+        run: |
+          DTSI_FILE=$(find build_dir/target-arm_cortex-a7+neon-vfpv4_musl_eabi/linux-ipq40xx_generic/linux-* -name "qcom-ipq4019.dtsi" | head -n 1)
+          echo "Found DTSI: $DTSI_FILE"
+          python3 -c '
+          import re, sys
+          path = sys.argv[1]
+          with open(path, "r") as f:
+              content = f.read()
+
+          if "896000000" in content:
+              print("896MHz OPP already exists.")
+              sys.exit(0)
+
+          pattern = re.compile(r"([ \t]*opp-716000000\s*\{[^{}]*?opp-hz\s*=\s*/bits/\s*64\s*<716000000>;[^{}]*?\};)", re.S)
+          match = pattern.search(content)
+          assert match, "opp-716000000 block not found!"
+
+          block_716 = match.group(1)
+          block_896 = block_716.replace("716000000", "896000000")
+
+          content = content.replace(block_716, block_716 + "\n\n" + block_896, 1)
+          with open(path, "w") as f:
+              f.write(content)
+
+          print("Successfully injected 896MHz OPP block:")
+          print(block_896)
+          ' "$DTSI_FILE"
+
+      - name: Compile firmware
+        working-directory: openwrt
+        run: |
+          make -j$(nproc) || make -j1 V=s
+
+      - name: Organize output files
+        run: |
+          mkdir -p release_files
+          cp openwrt/bin/targets/ipq40xx/generic/*gl-b2200* release_files/
+          ls -lh release_files/
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: GL-B2200-OpenWrt-25.12.7-896MHz
+          path: release_files/*
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: b2200-25.12.7-896mhz-${{ github.run_number }}
+          name: GL-B2200 OpenWrt 25.12.7 (896MHz OC) #${{ github.run_number }}
+          files: release_files/*
