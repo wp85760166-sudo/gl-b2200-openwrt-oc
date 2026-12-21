@@ -76,19 +76,12 @@ jobs:
               print("896MHz OPP already exists.")
               sys.exit(0)
 
-          # 兼容 716800000 或 716000000 写法，提取最后一个 OPP 节点并追加 896MHz
-          pattern = re.compile(r"([ \t]*[a-zA-Z0-9_-]+\s*\{[^{}]*?opp-hz\s*=\s*/bits/\s*64\s*<716[08]0000>;[^{}]*?\};)", re.S)
+          pattern = re.compile(r"([ \t]*opp-716000000\s*\{[^{}]*?opp-hz\s*=\s*/bits/\s*64\s*<716000000>;[^{}]*?\};)", re.S)
           match = pattern.search(content)
-
-          if not match:
-              print("=== DEBUG: Printing OPP section in DTSI ===")
-              for line in content.splitlines():
-                  if "opp" in line.lower() or "cpu0" in line.lower() or "716" in line:
-                      print(line)
-              sys.exit(1)
+          assert match, "opp-716000000 block not found!"
 
           block_716 = match.group(1)
-          block_896 = re.sub(r"716[08]0000", "896000000", block_716)
+          block_896 = block_716.replace("716000000", "896000000")
 
           content = content.replace(block_716, block_716 + "\n\n" + block_896, 1)
           with open(path, "w") as f:
