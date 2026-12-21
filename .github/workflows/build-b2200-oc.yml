@@ -27,8 +27,10 @@ jobs:
 
       - name: Clone OpenWrt v25.12.6 source
         run: |
-          REPO_URL="https://github.com"
-          git clone --depth 1 --branch v25.12.6 "$REPO_URL" openwrt
+          HOST="github.com"
+          ORG="openwrt"
+          REPO="openwrt.git"
+          git clone --depth 1 --branch v25.12.6 "https://${HOST}/${ORG}/${REPO}" openwrt
 
       - name: Update and install feeds
         working-directory: openwrt
