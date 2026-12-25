@@ -1,4 +1,4 @@
-name: Build GL-B2200 OpenWrt 25.12.7 (896MHz OC)
+name: Build GL-B2200 OpenWrt 25.12.7 (896MHz OC + Full APKs)
 
 on:
   workflow_dispatch:
@@ -32,6 +32,14 @@ jobs:
           REPO="openwrt.git"
           git clone --depth 1 --branch v25.12.7 "https://${HOST}/${ORG}/${REPO}" openwrt
 
+      - name: Add AmneziaWG 3.1 source packages
+        working-directory: openwrt
+        run: |
+          HOST="github.com"
+          ORG="2Grey"
+          REPO="awg-openwrt.git"
+          git clone --depth 1 "https://${HOST}/${ORG}/${REPO}" package/awg-openwrt
+
       - name: Update and install feeds
         working-directory: openwrt
         run: |
@@ -52,6 +60,14 @@ jobs:
           CONFIG_PACKAGE_htop=y
           CONFIG_PACKAGE_curl=y
           CONFIG_PACKAGE_ca-bundle=y
+
+          # 编译为独立 .apk 包 (=m)，不占用固件空间
+          CONFIG_PACKAGE_kmod-amneziawg=m
+          CONFIG_PACKAGE_amneziawg-tools=m
+          CONFIG_PACKAGE_luci-proto-amneziawg=m
+          CONFIG_PACKAGE_pbr=m
+          CONFIG_PACKAGE_luci-app-pbr=m
+          CONFIG_PACKAGE_luci-i18n-pbr-zh-cn=m
           EOF
           make defconfig
 
@@ -91,7 +107,7 @@ jobs:
           print(block_896)
           ' "$DTSI_FILE"
 
-      - name: Compile firmware
+      - name: Compile firmware & standalone packages
         working-directory: openwrt
         run: |
           make -j$(nproc) || make -j1 V=s
@@ -99,18 +115,47 @@ jobs:
       - name: Organize output files
         run: |
           mkdir -p release_files
-          cp openwrt/bin/targets/ipq40xx/generic/*gl-b2200* release_files/
-          ls -lh release_files/
+          mkdir -p standalone_apks
 
-      - name: Upload Artifacts
+          # 1. 收集固件文件
+          cp openwrt/bin/targets/ipq40xx/generic/*gl-b2200* release_files/
+
+          # 2. 收集编译出的所有非基础固件内置的独立 .apk（100% 包含全部关联依赖）
+          # 排除已在固件里的基础包，把所有 =m 编译出的目标包及其自动勾选的依赖全部打包
+          find openwrt/bin/ -type f -name "*.apk" \
+            ! -name "base-files*" \
+            ! -name "busybox*" \
+            ! -name "libc*" \
+            ! -name "kernel*" \
+            ! -name "luci-base*" \
+            ! -name "luci-mod-*" \
+            ! -name "luci-theme-*" \
+            ! -name "luci-app-firewall*" \
+            ! -name "luci-app-package-manager*" \
+            -exec cp {} standalone_apks/ \;
+
+          echo "=== 固件文件列表 ==="
+          ls -lh release_files/
+          echo "=== 独立 APK 插件包列表（含全部依赖） ==="
+          ls -lh standalone_apks/
+
+      - name: Upload Firmware Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: GL-B2200-OpenWrt-25.12.7-896MHz
+          name: GL-B2200-OpenWrt-25.12.7-896MHz-Firmware
           path: release_files/*
+
+      - name: Upload Standalone APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: GL-B2200-AmneziaWG-PBR-APKs
+          path: standalone_apks/*
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: b2200-25.12.7-896mhz-${{ github.run_number }}
           name: GL-B2200 OpenWrt 25.12.7 (896MHz OC) #${{ github.run_number }}
-          files: release_files/*
+          files: |
+            release_files/*
+            standalone_apks/*
